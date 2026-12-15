@@ -422,7 +422,6 @@ async def upload_logo(
 async def get_logo_file(
     software_id: int,
     filename: str,
-    current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """获取logo文件"""
@@ -443,7 +442,7 @@ async def get_logo_file(
 
 
 @router.get("/logos/{filename}")
-async def get_logo_file_direct(filename: str, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
+async def get_logo_file_direct(filename: str, db: Session = Depends(get_db)):
     """直接获取logo文件（不需要 software_id）"""
     from fastapi.responses import FileResponse
 

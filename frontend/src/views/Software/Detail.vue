@@ -256,6 +256,7 @@ import { vulnerabilityApi } from '@/api/vulnerability'
 import { categoryApi } from '@/api/category'
 import { useUserStore } from '@/stores/user'
 import dayjs from 'dayjs'
+import { createSHA256 } from 'hash-wasm'
 
 const route = useRoute()
 const router = useRouter()
@@ -417,10 +418,21 @@ const openEditModal = () => {
   showEditModal.value = true
 }
 
-const computeFileHash = async (file) => {
-  const buffer = await file.arrayBuffer()
-  const hashBuffer = await crypto.subtle.digest('SHA-256', buffer)
-  return Array.from(new Uint8Array(hashBuffer)).map(b => b.toString(16).padStart(2, '0')).join('')
+const HASH_CHUNK_SIZE = 4 * 1024 * 1024
+
+// 逐片增量计算整个文件的 SHA-256，避免整文件读入内存，也不依赖仅在安全上下文可用的 crypto.subtle
+const computeFileHash = async (file, onProgress) => {
+  const hasher = await createSHA256()
+  hasher.init()
+  let offset = 0
+  while (offset < file.size) {
+    const end = Math.min(offset + HASH_CHUNK_SIZE, file.size)
+    const chunkBuffer = await file.slice(offset, end).arrayBuffer()
+    hasher.update(new Uint8Array(chunkBuffer))
+    offset = end
+    if (onProgress) onProgress(offset / file.size)
+  }
+  return hasher.digest('hex')
 }
 
 const resetUploadForm = () => {
@@ -473,10 +485,16 @@ const handleChunkedUpload = async (file) => {
   const totalChunks = Math.ceil(file.size / CHUNK_SIZE)
 
   try {
-    uploadDetailText.value = '正在计算文件校验值...'
-    const fileHash = await computeFileHash(file)
+    uploadDetailText.value = '正在计算文件校验值 0%'
+    uploadProgress.value = 0
+    const fileHash = await computeFileHash(file, (ratio) => {
+      const pct = Math.round(ratio * 100)
+      uploadDetailText.value = `正在计算文件校验值 ${pct}%`
+      uploadProgress.value = pct
+    })
 
     uploadDetailText.value = '正在初始化上传...'
+    uploadProgress.value = 0
     const initResult = await uploadApi.init({
       software_id: parseInt(route.params.id),
       file_name: file.name,
@@ -513,7 +531,8 @@ const handleChunkedUpload = async (file) => {
     loadDetail()
   } catch (error) {
     uploadStatus.value = 'exception'
-    message.error('上传失败: ' + (error.response?.data?.detail || '未知错误'))
+    uploadDetailText.value = '上传失败'
+    message.error('上传失败: ' + (error.response?.data?.detail || error.message || '未知错误'))
     if (activeSessionId) {
       try { await uploadApi.cancel(activeSessionId) } catch {}
     }

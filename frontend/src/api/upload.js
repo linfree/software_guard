@@ -22,7 +22,9 @@ export const uploadApi = {
 
   // 完成上传
   complete(sessionId) {
-    return api.post(`/upload/${sessionId}/complete`)
+    return api.post(`/upload/${sessionId}/complete`, null, {
+      timeout: 0
+    })
   },
 
   // 取消上传
