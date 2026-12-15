@@ -37,7 +37,6 @@ env/
 backend/storage/*
 !backend/storage/.gitkeep
 backend/.uv/
-backend/uv.lock
 
 # Node.js / frontend
 frontend/node_modules/
