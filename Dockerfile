@@ -43,8 +43,11 @@ RUN apt-get update \
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
-COPY backend/pyproject.toml ./
-RUN uv pip install --system --no-cache -i https://mirrors.aliyun.com/pypi/simple/ -r pyproject.toml
+COPY backend/pyproject.toml backend/uv.lock ./
+# 严格按 uv.lock 导出并安装依赖，避免重新解析导致版本漂移
+RUN uv export --frozen --no-dev --no-emit-project --no-hashes --output-file /tmp/requirements.txt \
+    && uv pip install --system --no-cache -i https://mirrors.aliyun.com/pypi/simple/ -r /tmp/requirements.txt \
+    && rm -f /tmp/requirements.txt
 
 COPY backend/ ./
 
