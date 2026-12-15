@@ -34,10 +34,22 @@
               :columns="versionColumns"
               :data-source="software.versions"
               :pagination="false"
+              :scroll="{ x: 1320 }"
             >
               <template #bodyCell="{ column, record }">
                 <template v-if="column.key === 'version'">
                   <a-tag color="blue">{{ record.version }}</a-tag>
+                </template>
+                <template v-else-if="column.key === 'releaseNotes'">
+                  <a-tooltip
+                    v-if="record.release_notes"
+                    :title="record.release_notes"
+                    placement="topLeft"
+                    :overlay-style="{ maxWidth: '420px', whiteSpace: 'pre-wrap' }"
+                  >
+                    <span class="release-notes-text">{{ record.release_notes }}</span>
+                  </a-tooltip>
+                  <span v-else>-</span>
                 </template>
                 <template v-else-if="column.key === 'fileSize'">
                   {{ formatFileSize(record.file_size) }}
@@ -207,9 +219,9 @@
           <a-textarea v-model:value="editForm.description" :rows="3" />
         </a-form-item>
         <a-form-item label="分类">
-          <a-select v-model:value="editForm.category">
-            <a-select-option v-for="cat in categories" :key="cat" :value="cat">
-              {{ cat }}
+          <a-select v-model:value="editForm.category_id" allow-clear placeholder="请选择分类">
+            <a-select-option v-for="cat in categories" :key="cat.id" :value="cat.id">
+              {{ cat.name }}
             </a-select-option>
           </a-select>
         </a-form-item>
@@ -287,7 +299,7 @@ const editLoading = ref(false)
 const editForm = ref({
   name: '',
   description: '',
-  category: '',
+  category_id: undefined,
   logo: '',
   official_url: ''
 })
@@ -298,14 +310,15 @@ const downloadLogs = ref([])
 const loadingDownloads = ref(false)
 
 const versionColumns = [
-  { title: '版本', key: 'version', dataIndex: 'version' },
-  { title: '文件名', key: 'fileName', dataIndex: 'file_name' },
-  { title: '文件大小', key: 'fileSize' },
-  { title: 'SHA256', key: 'fileHash', dataIndex: 'file_hash' },
-  { title: '下载次数', key: 'downloadCount', dataIndex: 'download_count' },
-  { title: '原始下载地址', key: 'originalDownloadUrl', dataIndex: 'original_download_url' },
-  { title: '上传时间', key: 'uploadTime' },
-  { title: '操作', key: 'actions' }
+  { title: '版本', key: 'version', dataIndex: 'version', width: 90 },
+  { title: '更新说明', key: 'releaseNotes', dataIndex: 'release_notes', width: 240 },
+  { title: '文件名', key: 'fileName', dataIndex: 'file_name', width: 160, ellipsis: true },
+  { title: '文件大小', key: 'fileSize', width: 100 },
+  { title: 'SHA256', key: 'fileHash', dataIndex: 'file_hash', width: 170 },
+  { title: '下载次数', key: 'downloadCount', dataIndex: 'download_count', width: 90 },
+  { title: '原始下载地址', key: 'originalDownloadUrl', dataIndex: 'original_download_url', width: 110 },
+  { title: '上传时间', key: 'uploadTime', width: 150 },
+  { title: '操作', key: 'actions', width: 240 }
 ]
 
 const downloadColumns = [
@@ -610,11 +623,11 @@ const handleEdit = async () => {
       console.log('No logo to upload')
     }
 
-    // 清理空字符串的URL字段
+    // 清理空字符串的URL字段，分类统一传 category_id
     const cleanedData = {
       name: editForm.value.name,
       description: editForm.value.description,
-      category: editForm.value.category,
+      category_id: editForm.value.category_id ?? null,
       official_url: editForm.value.official_url?.trim() || null
     }
 
@@ -684,10 +697,12 @@ const handleDeleteVersion = (version) => {
 watch(software, () => {
   if (software.value) {
     // 初始化编辑表单
+    const matchedCategory = categories.value.find(c => c.id === software.value.category_id) ||
+      categories.value.find(c => c.name === software.value.category)
     editForm.value = {
       name: software.value.name,
       description: software.value.description || '',
-      category: software.value.category || '',
+      category_id: matchedCategory ? matchedCategory.id : undefined,
       logo: software.value.logo || '',
       official_url: software.value.official_url || ''
     }
@@ -698,7 +713,13 @@ watch(software, () => {
 
 const loadCategories = async () => {
   try {
-    categories.value = await categoryApi.getAllNames()
+    categories.value = await categoryApi.list()
+    // 分类加载完成后同步一次编辑表单中的分类 id（兼容按旧名称匹配）
+    if (software.value) {
+      const matchedCategory = categories.value.find(c => c.id === software.value.category_id) ||
+        categories.value.find(c => c.name === software.value.category)
+      editForm.value.category_id = matchedCategory ? matchedCategory.id : undefined
+    }
   } catch (error) {
     console.error('加载软件类型失败:', error)
   }
@@ -709,3 +730,15 @@ onMounted(() => {
   loadDetail()
 })
 </script>
+
+<style scoped>
+.release-notes-text {
+  display: inline-block;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  cursor: default;
+}
+</style>

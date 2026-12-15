@@ -11,14 +11,14 @@
       </a-col>
       <a-col :span="userStore.isOps() ? 6 : 6">
         <a-select
-          v-model:value="selectedCategory"
+          v-model:value="selectedCategoryId"
           placeholder="选择分类"
           style="width: 100%"
           allowClear
           @change="loadSoftware"
         >
-          <a-select-option v-for="cat in categories" :key="cat" :value="cat">
-            {{ cat }}
+          <a-select-option v-for="cat in categories" :key="cat.id" :value="cat.id">
+            {{ cat.name }}
           </a-select-option>
         </a-select>
       </a-col>
@@ -185,9 +185,9 @@
           <a-input v-model:value="uploadForm.name" placeholder="请输入软件名称" />
         </a-form-item>
         <a-form-item label="分类">
-          <a-select v-model:value="uploadForm.category" placeholder="请选择分类">
-            <a-select-option v-for="cat in categories" :key="cat" :value="cat">
-              {{ cat }}
+          <a-select v-model:value="uploadForm.category_id" placeholder="请选择分类" allow-clear>
+            <a-select-option v-for="cat in categories" :key="cat.id" :value="cat.id">
+              {{ cat.name }}
             </a-select-option>
           </a-select>
         </a-form-item>
@@ -236,7 +236,7 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const searchText = ref('')
-const selectedCategory = ref()
+const selectedCategoryId = ref()
 const categories = ref([])
 const softwareList = ref([])
 const pagination = ref({
@@ -253,7 +253,7 @@ const uploadLoading = ref(false)
 const logoFileList = ref([])
 const uploadForm = ref({
   name: '',
-  category: undefined,
+  category_id: undefined,
   description: '',
   official_url: ''
 })
@@ -299,7 +299,9 @@ const loadSoftware = async () => {
       limit: pagination.value.pageSize
     }
     if (searchText.value) params.search = searchText.value
-    if (selectedCategory.value) params.category = selectedCategory.value
+    if (selectedCategoryId.value !== undefined && selectedCategoryId.value !== null) {
+      params.category_id = selectedCategoryId.value
+    }
 
     const data = await softwareApi.list(params)
     softwareList.value = data.items || data  // 兼容新旧格式
@@ -315,7 +317,7 @@ const viewDetail = (id) => {
 
 const loadCategories = async () => {
   try {
-    categories.value = await categoryApi.getAllNames()
+    categories.value = await categoryApi.list()
   } catch (error) {
     console.error('加载软件类型失败:', error)
   }
@@ -354,9 +356,10 @@ const handleUpload = async () => {
 
   uploadLoading.value = true
   try {
-    // 清理空字符串的URL字段
+    // 清理空字符串的URL字段，分类统一传 category_id
     const cleanedData = {
       ...uploadForm.value,
+      category_id: uploadForm.value.category_id ?? null,
       official_url: uploadForm.value.official_url?.trim() || null
     }
 
@@ -375,7 +378,7 @@ const handleUpload = async () => {
     showUploadModal.value = false
     uploadForm.value = {
       name: '',
-      category: undefined,
+      category_id: undefined,
       description: '',
       official_url: ''
     }

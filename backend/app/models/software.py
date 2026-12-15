@@ -11,6 +11,9 @@ class Software(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(100), unique=True, index=True, nullable=False)
     description = Column(Text)
+    # 分类关联（以分类 id 为准，分类改名后无需批量更新软件表）
+    category_id = Column(Integer, ForeignKey("software_categories.id"), nullable=True, index=True)
+    # 旧版分类名称冗余字段：仅用于兼容未匹配到分类表的历史数据
     category = Column(String(50), index=True)
     icon_url = Column(String(255))
     logo = Column(String(255))
@@ -20,6 +23,7 @@ class Software(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # 关系
+    category_info = relationship("SoftwareCategory")
     creator = relationship("User", foreign_keys=[created_by], back_populates="uploaded_software")
     versions = relationship("SoftwareVersion", back_populates="software", cascade="all, delete-orphan")
     requests = relationship("SoftwareRequest", back_populates="software")

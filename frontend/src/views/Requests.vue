@@ -67,9 +67,9 @@
           <a-input v-model:value="requestForm.download_url" placeholder="请输入官方下载链接" />
         </a-form-item>
         <a-form-item label="分类">
-          <a-select v-model:value="requestForm.category" placeholder="请选择分类">
-            <a-select-option v-for="cat in categories" :key="cat" :value="cat">
-              {{ cat }}
+          <a-select v-model:value="requestForm.category_id" placeholder="请选择分类" allow-clear>
+            <a-select-option v-for="cat in categories" :key="cat.id" :value="cat.id">
+              {{ cat.name }}
             </a-select-option>
           </a-select>
         </a-form-item>
@@ -114,7 +114,7 @@ const requestForm = ref({
   software_name: '',
   version: '',
   download_url: '',
-  category: undefined,
+  category_id: undefined,
   logo: '',
   official_url: '',
   description: ''
@@ -219,7 +219,9 @@ const handleSoftwareSelect = (value) => {
   const software = allSoftware.value.find(sw => sw.name === value)
   if (software) {
     selectedSoftware.value = software
-    requestForm.value.category = software.category
+    const matchedCategory = categories.value.find(c => c.id === software.category_id) ||
+      categories.value.find(c => c.name === software.category)
+    requestForm.value.category_id = matchedCategory ? matchedCategory.id : undefined
   }
 }
 
@@ -231,9 +233,10 @@ const handleRequest = async () => {
 
   requestLoading.value = true
   try {
-    // 清理空字符串的URL字段
+    // 清理空字符串的URL字段，分类统一传 category_id
     const cleanedData = {
       ...requestForm.value,
+      category_id: requestForm.value.category_id ?? null,
       logo: requestForm.value.logo?.trim() || null,
       official_url: requestForm.value.official_url?.trim() || null
     }
@@ -246,7 +249,7 @@ const handleRequest = async () => {
       software_name: '',
       version: '',
       download_url: '',
-      category: undefined,
+      category_id: undefined,
       logo: '',
       official_url: '',
       description: ''
@@ -296,7 +299,7 @@ const stopAutoRefresh = () => {
 
 const loadCategories = async () => {
   try {
-    categories.value = await categoryApi.getAllNames()
+    categories.value = await categoryApi.list()
   } catch (error) {
     console.error('加载软件类型失败:', error)
   }
