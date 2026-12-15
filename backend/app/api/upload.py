@@ -111,7 +111,11 @@ async def upload_chunk(
     async with aiofiles.open(chunk_path, "wb") as f:
         await f.write(content)
 
-    session.uploaded_chunks += 1
+    # 按临时目录中实际存在的分片数幂等统计，避免分片重传时重复计数，且服务重启后仍准确
+    session.uploaded_chunks = sum(
+        1 for i in range(session.total_chunks)
+        if os.path.isfile(os.path.join(session.temp_dir, str(i)))
+    )
     session.status = "uploading"
     db.commit()
 

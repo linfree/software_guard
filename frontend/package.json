@@ -12,6 +12,7 @@
     "ant-design-vue": "^4.0.7",
     "axios": "^1.6.2",
     "dayjs": "^1.11.10",
+    "hash-wasm": "^4.13.0",
     "pinia": "^2.1.7",
     "vue": "^3.3.11",
     "vue-router": "^4.2.5"
