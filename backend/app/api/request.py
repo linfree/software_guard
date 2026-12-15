@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query, BackgroundTasks
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from typing import List
 import os
 import aiofiles
@@ -10,13 +10,27 @@ from ..core.database import get_db
 from ..core.deps import get_current_active_user, require_ops
 from ..core.config import settings, get_storage_path
 from ..core.validators import validate_download_url, sanitize_filename, validate_path_within_dir, safe_httpx_client
+from ..core.category_utils import (
+    get_category_name, resolve_category_for_write
+)
 from ..models.user import User
+from ..models.category import SoftwareCategory
 from ..models.request import SoftwareRequest, RequestStatus
 from ..models.software import Software, SoftwareVersion
 from ..schemas.request import SoftwareRequestCreate, SoftwareRequestResponse, SoftwareRequestReview, PaginatedResponse
 from ..services.ai_service import AIService
 
 router = APIRouter(prefix="/requests", tags=["软件申请"])
+
+
+def resolve_request_category(db: Session, software_request: SoftwareRequest):
+    """解析申请对应的分类，返回 (category_id, category_name)"""
+    if software_request.category_id is not None:
+        category = db.query(SoftwareCategory)\
+            .filter(SoftwareCategory.id == software_request.category_id).first()
+        if category:
+            return category.id, category.name
+    return resolve_category_for_write(db, category_name=software_request.category)
 
 
 async def download_software_from_url(url: str, software_id: int, version: str, uploader_id: int):
@@ -86,12 +100,20 @@ async def create_request(
     db: Session = Depends(get_db)
 ):
     """创建软件申请"""
+    try:
+        category_id, category_name = resolve_category_for_write(
+            db, category_id=request_data.category_id, category_name=request_data.category
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
     software_request = SoftwareRequest(
         software_name=request_data.software_name,
         version=request_data.version,
         download_url=request_data.download_url,
         description=request_data.description,
-        category=request_data.category,
+        category_id=category_id,
+        category=category_name,
         logo=request_data.logo,
         official_url=request_data.official_url,
         applicant_id=current_user.id
@@ -111,7 +133,8 @@ async def create_request(
         version=software_request.version,
         download_url=software_request.download_url,
         description=software_request.description,
-        category=software_request.category,
+        category_id=software_request.category_id,
+        category=category_name,
         logo=software_request.logo,
         official_url=software_request.official_url,
         status=software_request.status,
@@ -144,7 +167,7 @@ async def auto_review_request(request_id: int, db_session: Session):
             "software_name": software_request.software_name,
             "version": software_request.version,
             "download_url": software_request.download_url,
-            "category": software_request.category,
+            "category": get_category_name(software_request),
             "description": software_request.description
         }
         
@@ -226,10 +249,12 @@ async def auto_review_request(request_id: int, db_session: Session):
                 await download_task()
             else:
                 # 创建新软件
+                category_id, category_name = resolve_request_category(db, software_request)
                 software = Software(
                     name=software_request.software_name,
                     description=software_request.description,
-                    category=software_request.category,
+                    category_id=category_id,
+                    category=category_name,
                     logo=software_request.logo,
                     official_url=software_request.official_url,
                     created_by=1  # 系统账户ID
@@ -321,7 +346,7 @@ async def list_requests(
     db: Session = Depends(get_db)
 ):
     """获取申请列表"""
-    query = db.query(SoftwareRequest)
+    query = db.query(SoftwareRequest).options(joinedload(SoftwareRequest.category_info))
 
     # 普通用户只能看到自己的申请
     if current_user.role.value == "user":
@@ -350,7 +375,8 @@ async def list_requests(
             version=req.version,
             download_url=req.download_url,
             description=req.description,
-            category=req.category,
+            category_id=req.category_id,
+            category=get_category_name(req),
             logo=req.logo,
             official_url=req.official_url,
             status=req.status,
@@ -408,10 +434,12 @@ async def review_request(
             )
         else:
             # 创建新软件
+            category_id, category_name = resolve_request_category(db, software_request)
             software = Software(
                 name=software_request.software_name,
                 description=software_request.description,
-                category=software_request.category,
+                category_id=category_id,
+                category=category_name,
                 logo=software_request.logo,
                 official_url=software_request.official_url,
                 created_by=current_user.id
@@ -441,7 +469,8 @@ async def review_request(
         version=software_request.version,
         download_url=software_request.download_url,
         description=software_request.description,
-        category=software_request.category,
+        category_id=software_request.category_id,
+        category=get_category_name(software_request),
         logo=software_request.logo,
         official_url=software_request.official_url,
         status=software_request.status,

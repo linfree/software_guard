@@ -34,8 +34,8 @@
           allowClear
           @change="loadRequests"
         >
-          <a-select-option v-for="cat in categories" :key="cat" :value="cat">
-            {{ cat }}
+          <a-select-option v-for="cat in categories" :key="cat.id" :value="cat.id">
+            {{ cat.name }}
           </a-select-option>
         </a-select>
       </a-col>
@@ -188,9 +188,13 @@ const filteredRequests = computed(() => {
     result = result.filter(req => req.status === statusFilter.value)
   }
 
-  // 按分类过滤
-  if (categoryFilter.value) {
-    result = result.filter(req => req.category === categoryFilter.value)
+  // 按分类过滤（按 category_id，兼容历史仅存名称的数据）
+  if (categoryFilter.value !== undefined && categoryFilter.value !== null) {
+    const selectedCat = categories.value.find(cat => cat.id === categoryFilter.value)
+    result = result.filter(req =>
+      req.category_id === categoryFilter.value ||
+      (req.category_id == null && selectedCat && req.category === selectedCat.name)
+    )
   }
 
   return result
@@ -305,7 +309,7 @@ const viewDetail = (record) => {
 
 const loadCategories = async () => {
   try {
-    categories.value = await categoryApi.getAllNames()
+    categories.value = await categoryApi.list()
   } catch (error) {
     console.error('加载软件类型失败:', error)
   }

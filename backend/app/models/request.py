@@ -22,6 +22,8 @@ class SoftwareRequest(Base):
     version = Column(String(50), nullable=False)
     download_url = Column(String(500), nullable=False)
     description = Column(Text)
+    # 分类关联（以分类 id 为准），category 保留为兼容/冗余名称
+    category_id = Column(Integer, ForeignKey("software_categories.id"), nullable=True, index=True)
     category = Column(String(50))
     logo = Column(String(255))
     official_url = Column(String(255))
@@ -42,6 +44,7 @@ class SoftwareRequest(Base):
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     # 关系
+    category_info = relationship("SoftwareCategory")
     applicant = relationship("User", foreign_keys=[applicant_id], back_populates="requests")
     reviewer = relationship("User", foreign_keys=[reviewer_id], back_populates="reviewed_requests")
     software = relationship("Software", back_populates="requests")

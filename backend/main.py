@@ -47,7 +47,8 @@ async def lifespan(app: FastAPI):
     from sqlalchemy import text, inspect
     with engine.connect() as conn:
         inspector = inspect(engine)
-        if 'users' in inspector.get_table_names():
+        table_names = inspector.get_table_names()
+        if 'users' in table_names:
             columns = [c['name'] for c in inspector.get_columns('users')]
             if 'token_version' not in columns:
                 conn.execute(text('ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 0'))
@@ -55,6 +56,56 @@ async def lifespan(app: FastAPI):
             if 'auth_source' not in columns:
                 conn.execute(text("ALTER TABLE users ADD COLUMN auth_source VARCHAR(10) DEFAULT 'local'"))
                 conn.commit()
+
+        # 分类改为按 category_id 关联：为旧表补列，并按旧 category 名称回填分类 id
+        # 未匹配到分类表的旧名称保留 category 字段、category_id 为空，不做自动建类，避免误建脏数据
+        if 'software_categories' in table_names:
+            if 'software' in table_names:
+                columns = [c['name'] for c in inspector.get_columns('software')]
+                if 'category_id' not in columns:
+                    conn.execute(text(
+                        'ALTER TABLE software ADD COLUMN category_id INTEGER '
+                        'REFERENCES software_categories(id)'
+                    ))
+                    conn.commit()
+                # 幂等回填：仅处理 category_id 为空的历史记录
+                conn.execute(text(
+                    'UPDATE software SET category_id = ('
+                    'SELECT c.id FROM software_categories c WHERE c.name = software.category'
+                    ') WHERE category_id IS NULL AND category IS NOT NULL'
+                ))
+                conn.commit()
+                try:
+                    conn.execute(text(
+                        'CREATE INDEX IF NOT EXISTS ix_software_category_id '
+                        'ON software (category_id)'
+                    ))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
+
+            if 'software_requests' in table_names:
+                columns = [c['name'] for c in inspector.get_columns('software_requests')]
+                if 'category_id' not in columns:
+                    conn.execute(text(
+                        'ALTER TABLE software_requests ADD COLUMN category_id INTEGER '
+                        'REFERENCES software_categories(id)'
+                    ))
+                    conn.commit()
+                conn.execute(text(
+                    'UPDATE software_requests SET category_id = ('
+                    'SELECT c.id FROM software_categories c WHERE c.name = software_requests.category'
+                    ') WHERE category_id IS NULL AND category IS NOT NULL'
+                ))
+                conn.commit()
+                try:
+                    conn.execute(text(
+                        'CREATE INDEX IF NOT EXISTS ix_software_requests_category_id '
+                        'ON software_requests (category_id)'
+                    ))
+                    conn.commit()
+                except Exception:
+                    conn.rollback()
 
     # 创建初始管理员账号（如果不存在）
     from app.core.database import SessionLocal

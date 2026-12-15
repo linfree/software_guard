@@ -7,7 +7,8 @@ from urllib.parse import urlparse
 class SoftwareBase(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     description: Optional[str] = None
-    category: Optional[str] = None
+    category_id: Optional[int] = None
+    category: Optional[str] = None  # 分类名称（响应中为最新名称，请求中兼容旧版按名称写入）
     icon_url: Optional[str] = None
     logo: Optional[str] = None
     official_url: Optional[str] = None
@@ -35,7 +36,8 @@ class SoftwareCreate(SoftwareBase):
 class SoftwareUpdate(BaseModel):
     name: Optional[str] = Field(None, min_length=1, max_length=100)
     description: Optional[str] = None
-    category: Optional[str] = None
+    category_id: Optional[int] = None
+    category: Optional[str] = None  # 兼容旧版按分类名称更新
     icon_url: Optional[str] = None
     logo: Optional[str] = None
     official_url: Optional[str] = None
@@ -108,6 +110,7 @@ class SoftwareListResponse(BaseModel):
     id: int
     name: str
     description: Optional[str]
+    category_id: Optional[int] = None
     category: Optional[str]
     icon_url: Optional[str]
     logo: Optional[str]

@@ -10,6 +10,7 @@ from ..core.deps import require_ops, get_current_active_user
 from ..models.user import User
 from ..models.category import SoftwareCategory
 from ..models.software import Software
+from ..core.category_utils import software_in_category_filter
 from ..schemas.category import (
     CategoryCreate, CategoryUpdate, CategoryResponse, CategoryListResponse
 )
@@ -33,8 +34,8 @@ async def list_categories(
 
     result = []
     for cat in categories:
-        # 统计该类型下的软件数量
-        software_count = db.query(Software).filter(Software.category == cat.name).count()
+        # 统计该类型下的软件数量（按分类 id 关联，兼容历史名称数据）
+        software_count = db.query(Software).filter(software_in_category_filter(cat)).count()
         result.append(CategoryListResponse(
             id=cat.id,
             name=cat.name,
@@ -112,11 +113,8 @@ async def update_category(
 
     # 更新字段
     if category_data.name is not None:
+        # 软件通过 category_id 关联分类，改名后无需批量更新软件表
         category.name = category_data.name
-        # 同步更新所有使用该类型的软件
-        db.query(Software).filter(Software.category == category.name).update({
-            "category": category_data.name
-        })
     if category_data.description is not None:
         category.description = category_data.description
     if category_data.sort_order is not None:
@@ -139,8 +137,8 @@ async def delete_category(
     if not category:
         raise HTTPException(status_code=404, detail="软件类型不存在")
 
-    # 检查是否有软件使用该类型
-    software_count = db.query(Software).filter(Software.category == category.name).count()
+    # 检查是否有软件使用该类型（按分类 id 关联，兼容历史名称数据）
+    software_count = db.query(Software).filter(software_in_category_filter(category)).count()
     if software_count > 0:
         raise HTTPException(
             status_code=400,

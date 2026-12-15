@@ -18,6 +18,7 @@ class SoftwareRequestBase(BaseModel):
     version: str
     download_url: str
     description: Optional[str] = None
+    category_id: Optional[int] = None
     category: Optional[str] = None
     logo: Optional[str] = None
     official_url: Optional[str] = None

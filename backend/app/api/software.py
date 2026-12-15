@@ -10,7 +10,11 @@ from ..core.database import get_db
 from ..core.deps import get_current_active_user, require_ops
 from ..core.config import settings, get_max_upload_size, get_storage_path, get_allowed_upload_extensions
 from ..core.validators import sanitize_filename, validate_path_within_dir
+from ..core.category_utils import (
+    get_category_name, resolve_category_for_write, software_in_category_filter
+)
 from ..models.user import User
+from ..models.category import SoftwareCategory
 from ..models.software import Software, SoftwareVersion
 from ..models.vulnerability import Vulnerability
 from ..models.request import SoftwareRequest
@@ -36,15 +40,26 @@ async def list_software(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=1000),
     category: Optional[str] = None,
+    category_id: Optional[int] = None,
     search: Optional[str] = None,
     current_user: User = Depends(get_current_active_user),
     db: Session = Depends(get_db)
 ):
     """获取软件列表"""
-    query = db.query(Software)
+    query = db.query(Software).options(joinedload(Software.category_info))
 
-    if category:
-        query = query.filter(Software.category == category)
+    if category_id is not None:
+        cat = db.query(SoftwareCategory).filter(SoftwareCategory.id == category_id).first()
+        if not cat:
+            return SoftwareListWithTotal(total=0, items=[])
+        query = query.filter(software_in_category_filter(cat))
+    elif category:
+        # 兼容旧版按分类名称筛选；优先按分类表匹配（改名前后的名称均可）
+        cat = db.query(SoftwareCategory).filter(SoftwareCategory.name == category).first()
+        if cat:
+            query = query.filter(software_in_category_filter(cat))
+        else:
+            query = query.filter(Software.category == category)
     if search:
         query = query.filter(Software.name.contains(search))
 
@@ -68,7 +83,8 @@ async def list_software(
             id=sw.id,
             name=sw.name,
             description=sw.description,
-            category=sw.category,
+            category_id=sw.category_id,
+            category=get_category_name(sw),
             icon_url=sw.icon_url,
             logo=sw.logo,
             official_url=sw.official_url,
@@ -83,18 +99,26 @@ async def list_software(
 # Specific routes must be defined before parameterized routes
 @router.get("/categories", response_model=List[str])
 async def get_categories(current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
-    """获取软件分类列表"""
-    categories = db.query(Software.category)\
-        .filter(Software.category.isnot(None))\
-        .distinct()\
-        .all()
-    return [c[0] for c in categories if c[0]]
+    """获取软件分类列表（返回分类表中的最新名称，兼容历史名称数据）"""
+    rows = db.query(Software.category_id, Software.category).all()
+    names = set()
+    category_ids = {cid for cid, _ in rows if cid is not None}
+    if category_ids:
+        for (name,) in db.query(SoftwareCategory.name)\
+                .filter(SoftwareCategory.id.in_(category_ids)).all():
+            if name:
+                names.add(name)
+    for cid, legacy_name in rows:
+        if cid is None and legacy_name:
+            names.add(legacy_name)
+    return sorted(names)
 
 
 @router.get("/{software_id}", response_model=SoftwareResponse)
 async def get_software(software_id: int, current_user: User = Depends(get_current_active_user), db: Session = Depends(get_db)):
     """获取软件详情"""
-    software = db.query(Software).filter(Software.id == software_id).first()
+    software = db.query(Software).options(joinedload(Software.category_info))\
+        .filter(Software.id == software_id).first()
     if not software:
         raise HTTPException(status_code=404, detail="软件不存在")
 
@@ -115,7 +139,8 @@ async def get_software(software_id: int, current_user: User = Depends(get_curren
         id=software.id,
         name=software.name,
         description=software.description,
-        category=software.category,
+        category_id=software.category_id,
+        category=get_category_name(software),
         icon_url=software.icon_url,
         logo=software.logo,
         official_url=software.official_url,
@@ -147,6 +172,14 @@ async def create_software(
     if existing:
         raise HTTPException(status_code=400, detail="软件名称已存在")
 
+    # 解析分类（优先 category_id，兼容旧版按名称传入）
+    try:
+        category_id, category_name = resolve_category_for_write(
+            db, category_id=software_data.category_id, category_name=software_data.category
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
     # 处理URL字段，将空字符串转换为None
     icon_url = str(software_data.icon_url) if software_data.icon_url else None
     logo = str(software_data.logo) if software_data.logo else None
@@ -155,7 +188,8 @@ async def create_software(
     software = Software(
         name=software_data.name,
         description=software_data.description,
-        category=software_data.category,
+        category_id=category_id,
+        category=category_name,
         icon_url=icon_url,
         logo=logo,
         official_url=official_url,
@@ -169,7 +203,8 @@ async def create_software(
         id=software.id,
         name=software.name,
         description=software.description,
-        category=software.category,
+        category_id=software.category_id,
+        category=category_name,
         icon_url=software.icon_url,
         logo=software.logo,
         official_url=software.official_url,
@@ -187,7 +222,8 @@ async def update_software(
     db: Session = Depends(get_db)
 ):
     """更新软件"""
-    software = db.query(Software).filter(Software.id == software_id).first()
+    software = db.query(Software).options(joinedload(Software.category_info))\
+        .filter(Software.id == software_id).first()
     if not software:
         raise HTTPException(status_code=404, detail="软件不存在")
 
@@ -201,9 +237,28 @@ async def update_software(
         software.name = software_data.name
     if software_data.description is not None:
         software.description = software_data.description
-    if software_data.category is not None:
-        software.category = software_data.category
-    
+
+    # 分类更新：仅当请求显式传入分类字段时才修改
+    fields_set = software_data.model_fields_set
+    if 'category_id' in fields_set:
+        if software_data.category_id is None:
+            software.category_id = None
+            software.category = None
+        else:
+            try:
+                software.category_id, software.category = resolve_category_for_write(
+                    db, category_id=software_data.category_id
+                )
+            except ValueError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+    elif 'category' in fields_set:
+        try:
+            software.category_id, software.category = resolve_category_for_write(
+                db, category_name=software_data.category
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     # 处理URL字段，将空字符串转换为None
     if software_data.icon_url is not None:
         software.icon_url = str(software_data.icon_url) if software_data.icon_url else None
@@ -215,6 +270,14 @@ async def update_software(
     db.commit()
     db.refresh(software)
 
+    # 重新查询最新分类名称，避免关系缓存导致返回旧名称
+    category_name = software.category
+    if software.category_id is not None:
+        latest_category = db.query(SoftwareCategory)\
+            .filter(SoftwareCategory.id == software.category_id).first()
+        if latest_category:
+            category_name = latest_category.name
+
     versions = db.query(SoftwareVersion)\
         .filter(SoftwareVersion.software_id == software_id)\
         .order_by(SoftwareVersion.upload_time.desc())\
@@ -225,7 +288,7 @@ async def update_software(
     requests = db.query(SoftwareRequest).filter(
         SoftwareRequest.software_id == software_id
     ).all()
-    
+
     for req in requests:
         # 使用版本号作为键来映射原始下载地址
         request_versions[req.version] = req.download_url
@@ -234,7 +297,8 @@ async def update_software(
         id=software.id,
         name=software.name,
         description=software.description,
-        category=software.category,
+        category_id=software.category_id,
+        category=category_name,
         icon_url=software.icon_url,
         logo=software.logo,
         official_url=software.official_url,
